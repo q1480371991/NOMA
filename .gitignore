@@ -129,14 +129,10 @@ dmypy.json
 .pyre/
 
 # CSV files
-Vehicular-Trajectories-Processing-for-Didi-Open-Data-main/CSV/*
-Vehicular-Trajectories-Processing-for-Didi-Open-Data-main/CSV/*
-Vehicular-Trajectories-Processing-for-Didi-Open-Data-main/CSV/
-Data/
-Data/*
 Draw/
 Draw/*
 Figure/
 Figure/*
 
 gps_20161116
+20161116.tar.gz
