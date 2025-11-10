@@ -322,6 +322,23 @@ class vehicularNetworkEnv(dm_env.Environment):
                 基于凸优化策略计算奖励和相关性能指标
                 核心逻辑：通过凸优化方法分配传输功率和计算资源，评估任务处理的成功率、延迟等指标，最终生成奖励值
                 流程：解析动作→分配传输功率→任务卸载决策→计算资源占用→评估服务质量→生成奖励
+                Args:
+                    action: 智能体选择的动作（包含任务卸载决策、资源分配比例等）
+
+                Returns:
+                    rewards: 每个边缘节点的奖励值
+                    cumulative_reward: 全局累积奖励（任务成功率）
+                    average_vehicle_SINR: 车辆平均信噪比
+                    average_vehicle_intar_interference: 边缘节点内平均干扰
+                    average_vehicle_inter_interference: 边缘节点间平均干扰
+                    average_vehicle_interference: 总平均干扰
+                    average_transmision_time: 平均无线传输时间
+                    average_wired_transmission_time: 平均边缘节点间有线传输时间
+                    average_execution_time: 平均任务执行时间
+                    average_service_time: 平均任务总服务时间（传输+执行）
+                    successful_serviced_number: 成功完成的任务数
+                    task_offloaded_number: 卸载的任务总数
+                    task_required_number: 生成的任务总数
         """
         actions = np.array(action)
         
@@ -329,22 +346,22 @@ class vehicularNetworkEnv(dm_env.Environment):
         if self._flatten_space:
             # 如果需要展平动作空间，将动作重塑为（边缘节点数，每个边缘节点的动作维度）
             actions = np.reshape(np.array(actions), newshape=(self._config.edge_number, self._config.action_size))
-        # 初始化数据结构
+        # 初始化存储各类指标的数组  +1是额外包含本地处理（Local Processing） 的情况
         # 车辆与边缘节点（含本地处理）的SINR矩阵：[车辆数, 边缘节点数+1]，+1用于本地处理场景
         vehicle_SINR = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
         # 车辆与边缘节点的传输时间矩阵
         vehicle_transmission_time = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
         # 车辆与边缘节点的执行时间矩阵
         vehicle_execution_time = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
-        # 车辆与边缘节点的有线传输时间矩阵（跨边缘节点卸载时使用）   ？？？？
+        # 车辆在各边缘节点及全局的有线传输时间（跨节点卸载时）   跨边缘节点卸载时的有线传输开销（车辆先通过无线传输卸载到当前通信范围内的边缘节点e，e再通过有线传输转发到目标边缘节点e’）
         vehicle_wired_transmission_time = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
-        # 车辆的边缘节点内干扰矩阵（同一边缘节点内其他车辆的干扰）
+        # 车辆在各边缘节点及全局的节点内干扰（同一边缘节点内其他车辆的干扰）
         vehicle_intar_edge_inference = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
-        # 车辆的边缘节点间干扰矩阵（其他边缘节点车辆的干扰）
+        # 车辆在各边缘节点及全局的节点间干扰（其他边缘节点车辆的干扰）
         vehicle_inter_edge_inference = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
-        # 车辆到边缘节点的传输功率分配矩阵
+        # 车辆到各边缘节点的传输功率分配矩阵
         vehicle_edge_transmission_power = np.zeros((self._config.vehicle_number, self._config.edge_number))
-        # 车辆到边缘节点的任务分配矩阵（标记任务是否分配到某边缘节点）
+        # 车辆到边缘节点的任务分配矩阵（指示任务分配到哪个边缘节点）
         vehicle_edge_task_assignment = np.zeros((self._config.vehicle_number, self._config.edge_number))
         # 车辆到边缘节点的计算资源分配矩阵
         vehicle_edge_computation_resources = np.zeros((self._config.vehicle_number, self._config.edge_number))
@@ -358,7 +375,7 @@ class vehicularNetworkEnv(dm_env.Environment):
         # 调用凸优化方法计算传输功率分配
         vehicle_edge_transmission_power = self.get_transmission_power_with_convex_optimization()
 
-        # 任务分配逻辑：根据动作决定车辆任务分配到哪个边缘节点
+        # 处理任务分配逻辑（基于动作决策）
         for edge_index in range(self._config.edge_number):
             # 当前边缘节点覆盖的车辆索引（实际有任务的车辆）
             vehicle_index_within_edge = self._vehicle_index_within_edges[edge_index][self._time_slots.now()]
@@ -390,60 +407,72 @@ class vehicularNetworkEnv(dm_env.Environment):
                         # 计算有线传输时间（基于距离和传输速率）
                         wired_transmission_time = data_size / self._config.wired_transmission_rate * self._config.wired_transmission_discount * \
                                 the_edge.get_edge_location().get_distance(self._edge_list.get_edge_by_index(processing_edge_index).get_edge_location())
-                        # 记录有线传输时间
+                        # 记录有线传输时间   ????v与e之间有线？
                         for e in range(self._config.edge_number + 1):
                             vehicle_wired_transmission_time[vehicle_index, e] = wired_transmission_time
-        
+        # 计算资源分配：基于凸优化分配边缘节点的计算资源（基于凸优化的比例分配）
         for edge_index in range(self._config.edge_number):
-
+            # 当前边缘节点的计算能力
             edge_computing_speed = self._edge_list.get_edge_by_index(edge_index).get_computing_speed()
+            # 当前边缘节点已占用的计算资源
             edge_occupied_computing_speed = self._occupied_computing_resources[edge_index][self._time_slots.now()]
-            
+            # 统计分配到当前边缘节点的任务数
             task_sum = int(np.sum(vehicle_edge_task_assignment[:, edge_index]))
-            
+            # 获取分配到当前边缘节点的车辆索引
             task_vehicle_index = np.where(vehicle_edge_task_assignment[:, edge_index] == 1)[0]
-            
+
+            # 基于凸优化的计算资源分配（平方根比例法，平衡任务数据量和计算周期）
             task_computation_resource_allocation = np.zeros((task_sum, ))
             for i in range(task_sum):
                 vehicle_index = task_vehicle_index[i]
+                # 获取任务的计算需求
                 task_index = self._vehicle_list.get_vehicle_by_index(vehicle_index).get_requested_task_by_slot_index(self._time_slots.now())
                 data_size = self._task_list.get_task_by_index(task_index).get_data_size()
                 computation_cycles = self._task_list.get_task_by_index(task_index).get_computation_cycles()
+                # 凸优化分配因子：基于计算需求的平方根（平衡任务大小差异）
                 task_computation_resource_allocation[i] = np.sqrt(edge_computing_speed * data_size * computation_cycles)
+            # 归一化分配因子，确保总和为1，得到最终分配比例
             new_task_computation_resource_allocation = (task_computation_resource_allocation) / np.sum((task_computation_resource_allocation))
-
+            #  为每个任务分配计算资源并计算执行时间
             for i in range(task_sum):
                 vehicle_index = task_vehicle_index[i]
-                if self._occuiped:
+                if self._occuiped:# 考虑已占用资源
                     if edge_computing_speed - edge_occupied_computing_speed <= 0:
+                        # 无剩余资源，分配0
                         vehicle_edge_computation_resources[vehicle_index][edge_index] = 0
                     else:
+                        # 按比例分配剩余资源
                         vehicle_edge_computation_resources[vehicle_index][edge_index] = new_task_computation_resource_allocation[i] * (edge_computing_speed - edge_occupied_computing_speed)
                 else:
+                    # 不考虑已占用资源，分配总资源
                     vehicle_edge_computation_resources[vehicle_index][edge_index] = new_task_computation_resource_allocation[i] * edge_computing_speed
+                # 计算任务执行时间
                 task_index = self._vehicle_list.get_vehicle_by_index(vehicle_index).get_requested_task_by_slot_index(self._time_slots.now())
                 data_size = self._task_list.get_task_by_index(task_index).get_data_size()
                 computation_cycles = self._task_list.get_task_by_index(task_index).get_computation_cycles()
                 if vehicle_edge_computation_resources[vehicle_index][edge_index] != 0:
+                    # 执行时间 = 总计算量 / 分配的计算资源
                     if float(data_size * computation_cycles / vehicle_edge_computation_resources[vehicle_index][edge_index]) < punished_time:
                         vehicle_execution_time[vehicle_index, -1] = float(data_size * computation_cycles / vehicle_edge_computation_resources[vehicle_index][edge_index])
-                    else:
+                    else:# 若超过惩罚时间则取惩罚时间
                         vehicle_execution_time[vehicle_index, -1] = punished_time
-                else:
+                else:# 无资源分配，取惩罚时间
                     vehicle_execution_time[vehicle_index, -1] = punished_time
-                    
+                # 记录各边缘节点对应的执行时间（当前节点设为惩罚时间，其他节点复用全局值）
                 for e in range(self._config.edge_number):  # e is the edge node which do nothing
                     if e == edge_index:
                         vehicle_execution_time[vehicle_index, e] = punished_time
                     else:
                         vehicle_execution_time[vehicle_index, e] = vehicle_execution_time[vehicle_index, -1]
-                        
+                # 更新资源占用状态（标记未来时间片的计算资源占用）
                 if self._occuiped:
                     if vehicle_edge_computation_resources[vehicle_index][edge_index] != 0:
+                        # 计算资源占用时长
                         occupied_time = int(np.floor(data_size * computation_cycles / vehicle_edge_computation_resources[vehicle_index][edge_index]))
                         if self._occuiped and occupied_time > 0:
                             start_time = int(self._time_slots.now() + 1)
                             end_time = int(self._time_slots.now() + occupied_time + 1)
+                            # 更新时间片内的资源占用
                             if end_time < self._config.time_slot_number:
                                 for i in range(start_time, end_time):
                                     self._occupied_computing_resources[edge_index][i] += vehicle_edge_computation_resources[vehicle_index][edge_index]
@@ -451,7 +480,7 @@ class vehicularNetworkEnv(dm_env.Environment):
                                 for i in range(start_time, int(self._config.time_slot_number)):
                                     self._occupied_computing_resources[edge_index][i] += vehicle_edge_computation_resources[vehicle_index][edge_index]
             
-        """Compute the inference"""
+        """计算干扰（节点内干扰和节点间干扰）"""
         for edge_index in range(self._config.edge_number):
             
             vehicle_index_within_edge = self._vehicle_index_within_edges[edge_index][self._time_slots.now()]
