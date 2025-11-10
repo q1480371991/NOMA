@@ -2,7 +2,7 @@ from utilities import vehicleTrajectoriesProcessor
 
 if __name__ == "__main__":
     """Vehicle Trajectories Processor related."""
-    trajectories_file_name: str = 'CSV/gps_20161116'
+    trajectories_file_name: str = '../CSV/gps_20161116'
     longitude_min: float = 104.04565967220308
     latitude_min: float = 30.654605745741608
     trajectories_time_start: str = '2016-11-16 22:00:00'

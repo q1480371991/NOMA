@@ -129,9 +129,9 @@ dmypy.json
 .pyre/
 
 # CSV files
-./CSV/*
-CSV/* 
-CSV/
+Vehicular-Trajectories-Processing-for-Didi-Open-Data-main/CSV/*
+Vehicular-Trajectories-Processing-for-Didi-Open-Data-main/CSV/*
+Vehicular-Trajectories-Processing-for-Didi-Open-Data-main/CSV/
 Data/
 Data/*
 Draw/

@@ -2,11 +2,11 @@
 """Vehicular Network Environments."""
 import time
 import dm_env
-from dm_env import specs
-from acme.types import NestedSpec
+from dm_env import specs# 用于定义环境中的观测、动作等空间规格
+from acme.types import NestedSpec# Acme框架中用于嵌套规格的类型
 import numpy as np
 from typing import List, Tuple, NamedTuple, Optional
-import Environment.environmentConfig as env_config
+import Environment.environmentConfig as env_config# 导入环境配置模块
 from Environment.dataStruct import timeSlots, taskList, edgeList, vehicleList
 from Environment.utilities import compute_channel_gain, generate_complex_normal_distribution, compute_transmission_rate, compute_SINR, cover_mW_to_W
 np.set_printoptions(threshold=np.inf)
@@ -31,16 +31,34 @@ class vehicularNetworkEnv(dm_env.Environment):
         occuiped: Optional[bool] = False,
         for_mad5pg: Optional[bool] = True,
     ) -> None:
-        """Initialize the environment."""
+        """初始化车联网环境
+               参数说明：
+                   envConfig: 环境配置对象，包含所有环境参数
+                   time_slots: 时间槽对象，管理时间步信息
+                   task_list: 任务列表对象，包含所有任务信息
+                   vehicle_list: 车辆列表对象，包含所有车辆信息
+                   edge_list: 边缘节点列表对象，包含所有边缘节点信息
+                   distance_matrix: 距离矩阵，存储车辆与边缘节点的距离
+                   channel_condition_matrix: 信道条件矩阵，存储信道质量信息
+                   vehicle_index_within_edges: 每个边缘节点覆盖的车辆索引列表
+                   vehicle_observed_index_within_edges: 每个边缘节点可观测到的车辆索引列表
+                   flatten_space: 是否将观测/动作空间展平
+                   occuiped: 是否考虑资源占用
+                   for_mad5pg: 是否为MAD5PG算法设计的环境
+        """
+        # 初始化环境配置，如果未提供则使用默认配置
         if envConfig is None:
             self._config = env_config.vehicularNetworkEnvConfig()
+            # 生成车辆种子列表（用于随机数生成）
             self._config.vehicle_seeds += [i for i in range(self._config.vehicle_number)]
+            # 计算每个边缘节点的车辆数量（总车辆数/边缘节点数）
             self._config.vehicle_number_within_edges = int(self._config.vehicle_number / self._config.edge_number)
+            # 定义动作空间、观测空间、奖励空间等的大小
             self._config.action_size, self._config.observation_size, self._config.reward_size, \
                 self._config.critic_network_action_size = define_size_of_spaces(self._config.vehicle_number_within_edges, self._config.edge_number, self._config.task_assigned_number)
         else:
             self._config = envConfig
-        
+        # 初始化距离矩阵和信道条件矩阵，如果未提供则自动生成
         if distance_matrix is None:
             self._distance_matrix, self._channel_condition_matrix, self._vehicle_index_within_edges, self._vehicle_observed_index_within_edges = init_distance_matrix_and_radio_coverage_matrix(
                 env_config=self._config,
@@ -48,11 +66,12 @@ class vehicularNetworkEnv(dm_env.Environment):
                 edge_list=edge_list,
             )
         else:
+            # 使用外部提供的矩阵
             self._distance_matrix = distance_matrix
             self._channel_condition_matrix = channel_condition_matrix
             self._vehicle_index_within_edges = vehicle_index_within_edges
             self._vehicle_observed_index_within_edges = vehicle_observed_index_within_edges
-        
+        # 初始化时间槽，如果未提供则使用配置参数生成
         if time_slots is None:
             self._time_slots: timeSlots = timeSlots(
                 start=self._config.time_slot_start,
@@ -61,6 +80,7 @@ class vehicularNetworkEnv(dm_env.Environment):
             )
         else:
             self._time_slots = time_slots
+        # 初始化任务列表，如果未提供则使用配置参数生成
         if task_list is None:
             self._task_list: taskList = taskList(
                 tasks_number=self._config.task_number,
@@ -74,6 +94,7 @@ class vehicularNetworkEnv(dm_env.Environment):
             )
         else:
             self._task_list = task_list
+        # 初始化车辆列表，如果未提供则使用配置参数生成
         if vehicle_list is None:
             self._vehicle_list: vehicleList = vehicleList(
                 vehicle_number=self._config.vehicle_number,
@@ -86,6 +107,7 @@ class vehicularNetworkEnv(dm_env.Environment):
             )
         else:
             self._vehicle_list = vehicle_list
+        # 初始化边缘节点列表，如果未提供则使用配置参数生成
         if edge_list is None:
             self._edge_list: edgeList = edgeList(
                 edge_number=self._config.edge_number,
@@ -94,149 +116,189 @@ class vehicularNetworkEnv(dm_env.Environment):
                 minimum_computing_cycles=self._config.edge_minimum_computing_cycles,
                 maximum_computing_cycles=self._config.edge_maximum_computing_cycles,
                 communication_range=self._config.communication_range,
+                # 边缘节点的坐标列表（3x3网格分布）
                 edge_xs=[500, 1500, 2500, 500, 1500, 2500, 500, 1500, 2500],
                 edge_ys=[2500, 2500, 2500, 1500, 1500, 1500, 500, 500, 500],
                 seed=self._config.edge_seed,
             )
         else:
             self._edge_list = edge_list
-                    
+        # 初始化奖励数组
         self._reward: np.ndarray = np.zeros(self._config.reward_size)
-        
+        # 初始化资源占用矩阵：记录每个边缘节点在每个时间槽的功率和计算资源占用
         self._occupied_power = np.zeros(shape=(self._config.edge_number, self._config.time_slot_number))
         self._occupied_computing_resources = np.zeros(shape=(self._config.edge_number, self._config.time_slot_number))
-        
+        # 环境状态标志：是否需要重置
         self._reset_next_step: bool = True
+        # 空间展平标志
         self._flatten_space: bool = flatten_space
+        # 资源占用标志
         self._occuiped: bool = occuiped
+        # MAD5PG算法适配标志
         self._for_mad5pg: bool = for_mad5pg
         
     def reset(self) -> dm_env.TimeStep:
-        """Resets the state of the environment and returns an initial observation.
-        Returns: observation (object): the initial observation of the
-            space.
-        Returns the first `TimeStep` of a new episode.
+        """重置环境状态并返回初始观测
+                返回：
+                    初始时间步（TimeStep）对象，包含初始观测
         """
+        # 重置时间槽
         self._time_slots.reset()
+        # 重置资源占用矩阵
         self._occupied_power = np.zeros(shape=(self._config.edge_number, self._config.time_slot_number))
         self._occupied_computing_resources = np.zeros(shape=(self._config.edge_number, self._config.time_slot_number))
-        
+        # 更新状态标志：不需要重置
         self._reset_next_step = False
-        
+        # 返回初始观测（restart类型的TimeStep）
         return dm_env.restart(observation=self._observation())
 
     def step(self, action: np.ndarray):
-        """Run one timestep of the environment's dynamics. When end of
-        episode is reached, you are responsible for calling `reset()`
-        to reset this environment's state.
-        """        
+        """执行一步环境动态，根据智能体动作更新环境状态
+
+                参数：
+                    action: 智能体选择的动作
+
+                返回：
+                    时间步（TimeStep）对象，包含新的观测、奖励等
+                    以及一系列性能指标（累积奖励、SINR、延迟等）
+        """
+        # 如果需要重置，则先执行重置
         if self._reset_next_step:
             return self.reset()
+        # 计算奖励和相关性能指标（使用凸优化方法）
         self._reward, cumulative_reward, average_vehicle_SINR, average_vehicle_intar_interference, average_vehicle_inter_interference, \
             average_vehicle_interference, average_transmision_time, average_wired_transmission_time, average_execution_time, average_service_time, successful_serviced_number, task_offloaded_number, task_required_number = self.compute_reward_with_convex_optimization(action)
-        # print("compute_reward time taken: ", time.time() - time_start)
-        
-        time_start = time.time()
+        # 生成新的观测
         observation = self._observation()
-        # print("observation time taken: ", time.time() - time_start)
-        # check for termination
+        # 检查是否到达 episode 结束条件（时间槽结束）
         if self._time_slots.is_end():
             self._reset_next_step = True
+            # 返回终止类型的TimeStep和性能指标
             return dm_env.termination(observation=observation, reward=self._reward), cumulative_reward, average_vehicle_SINR, average_vehicle_intar_interference, average_vehicle_inter_interference, \
             average_vehicle_interference, average_transmision_time, average_wired_transmission_time, average_execution_time, average_service_time, successful_serviced_number, task_offloaded_number, task_required_number
+        # 推进时间槽 时隙+1
         self._time_slots.add_time()
+        # 返回过渡类型的TimeStep和性能指标
         return dm_env.transition(observation=observation, reward=self._reward), cumulative_reward, average_vehicle_SINR, average_vehicle_intar_interference, average_vehicle_inter_interference, \
             average_vehicle_interference, average_transmision_time, average_wired_transmission_time, average_execution_time, average_service_time, successful_serviced_number, task_offloaded_number, task_required_number
     
     def get_transmission_power_with_convex_optimization(self):
-        
+        """使用凸优化方法计算车辆的传输功率
+                核心逻辑：通过两次功率分配（初始均分+基于SINR的优化分配）实现资源的高效利用
+                功能：
+                    根据边缘节点的功率限制和车辆分布，为每个车辆分配传输功率
+                    计算信干噪比（SINR）和干扰信息
+        """
+        # 初始化SINR矩阵（车辆数 x （边缘节点数+1））
         vehicle_SINR = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
-        
+        # 初始化干扰矩阵（内部干扰和外部干扰）
         vehicle_intar_edge_inference = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
         vehicle_inter_edge_inference = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
-        
+        # 初始化车辆-边缘节点传输功率矩阵
         vehicle_edge_transmission_power = np.zeros((self._config.vehicle_number, self._config.edge_number))
-        
+        #  第一阶段：基于边缘节点内车辆数量均分功率（初始分配）  遍历每个边缘节点
         for edge_index in range(self._config.edge_number):
+            # 获取当前时间槽下该边缘节点覆盖的车辆索引
             vehicle_index_within_edge = self._vehicle_index_within_edges[edge_index][self._time_slots.now()]
+            # 计算该时隙该边缘节点下的任务数量（即覆盖的车辆数）
             tasks_number_within_edge = len(vehicle_index_within_edge)
+            # 获取当前边缘节点对象
             the_edge = self._edge_list.get_edge_by_index(edge_index)
-            
+            # 获取边缘节点的总功率和已占用功率
             edge_power = the_edge.get_power()
             edge_occupied_power = self._occupied_power[edge_index][self._time_slots.now()]
+            # 遍历该边缘节点下的每个车辆
             for i in range(int(tasks_number_within_edge)):
                 vehicle_index = vehicle_index_within_edge[i]
+                # 如果考虑资源占用
                 if self._occuiped:
+                    # 如果剩余功率不足，传输功率设为0
                     if edge_power - edge_occupied_power <= 0:
                         vehicle_edge_transmission_power[vehicle_index][edge_index] = 0
-                    else:
+                    else:# 剩余功率按车辆数均分
                         vehicle_edge_transmission_power[vehicle_index][edge_index] = 1 / tasks_number_within_edge * (edge_power - edge_occupied_power)
-                else:
+                else:# 不考虑占用时，总功率按车辆数均分
                     vehicle_edge_transmission_power[vehicle_index][edge_index] = 1 /tasks_number_within_edge * edge_power
                         
         
-        """Compute the inference"""
+        """计算干扰（基于初始功率分配）"""
         for edge_index in range(self._config.edge_number):
-            
+            # 当前边缘节点覆盖的车辆
             vehicle_index_within_edge = self._vehicle_index_within_edges[edge_index][self._time_slots.now()]
-            
+            # 初始化其他边缘节点对当前边缘节点的干扰
             edge_inter_interference = np.zeros((self._config.edge_number))
-            
+            # 计算边缘节点间的干扰（inter-edge interference）
             for other_edge_index in range(self._config.edge_number):
-                if other_edge_index != edge_index:
+                if other_edge_index != edge_index: # 排除自身
+                    # 其他边缘节点覆盖的车辆
                     vehicle_index_within_other_edge = self._vehicle_index_within_edges[other_edge_index][self._time_slots.now()]
                     for other_vehicle_index in vehicle_index_within_other_edge:
+                        # 其他车辆到当前边缘节点的信道条件
                         other_channel_condition = self._channel_condition_matrix[other_vehicle_index][edge_index][self._time_slots.now()]
+                        # 计算干扰：信道条件平方 * 传输功率（单位转换为瓦特）
                         inter_interference = np.power(np.absolute(other_channel_condition), 2) * cover_mW_to_W(vehicle_edge_transmission_power[other_vehicle_index][other_edge_index])
                         edge_inter_interference[other_edge_index] += inter_interference
-            
-            if vehicle_index_within_edge != []:
+            # 计算边缘节点内的干扰（intra-edge interference）
+            if vehicle_index_within_edge != []: # 若当前边缘节点有车辆
                 for vehicle_index in vehicle_index_within_edge:
+                    # 当前车辆到边缘节点的信道条件
                     channel_condition = self._channel_condition_matrix[vehicle_index][edge_index][self._time_slots.now()]
+                    # 遍历同边缘节点内的其他车辆
                     for other_vehicle_index in vehicle_index_within_edge:
-                        if other_vehicle_index != vehicle_index:
+                        if other_vehicle_index != vehicle_index:# 排除自身
                             other_channel_condition = self._channel_condition_matrix[other_vehicle_index][edge_index][self._time_slots.now()]
+                            # 仅当其他车辆信道条件更差时计入干扰（避免重复计算）
                             if other_channel_condition < channel_condition:
                                 vehicle_intar_edge_inference[vehicle_index, -1] += np.power(np.absolute(other_channel_condition), 2) * cover_mW_to_W(vehicle_edge_transmission_power[other_vehicle_index][edge_index])
                             
-        """Compute the SINR"""
+        """计算SINR（基于初始功率和干扰）"""
         for edge_index in range(self._config.edge_number):
-            if self._vehicle_index_within_edges[edge_index][self._time_slots.now()] != []:
+            if self._vehicle_index_within_edges[edge_index][self._time_slots.now()] != []:  # 若有车辆
                 for vehicle_index in self._vehicle_index_within_edges[edge_index][self._time_slots.now()]:
+                    # 调用工具函数计算SINR   为什么是-1  不应该是vehicle_SINR[vehicle_index, edge_index]吗，v到e的SINR
                     vehicle_SINR[vehicle_index, -1] = compute_SINR(
-                        white_gaussian_noise=self._config.white_gaussian_noise, 
-                        channel_condition=self._channel_condition_matrix[vehicle_index][edge_index][self._time_slots.now()],
-                        transmission_power=vehicle_edge_transmission_power[vehicle_index][edge_index],
-                        intra_edge_interference=vehicle_intar_edge_inference[vehicle_index][-1],
-                        inter_edge_interference=vehicle_inter_edge_inference[vehicle_index][-1],)
+                        white_gaussian_noise=self._config.white_gaussian_noise, # 高斯白噪声
+                        channel_condition=self._channel_condition_matrix[vehicle_index][edge_index][self._time_slots.now()],# 信道条件
+                        transmission_power=vehicle_edge_transmission_power[vehicle_index][edge_index],# 传输功率
+                        intra_edge_interference=vehicle_intar_edge_inference[vehicle_index][-1],# 内部干扰
+                        inter_edge_interference=vehicle_inter_edge_inference[vehicle_index][-1],)# 外部干扰
         
         """Updata the transmission power"""
-        
+        """第二阶段：基于SINR优化传输功率（凸优化核心）"""
+        # 重置功率矩阵，准备重新分配
         vehicle_edge_transmission_power = np.zeros((self._config.vehicle_number, self._config.edge_number))
 
         for edge_index in range(self._config.edge_number):
+            #当前时隙 当前边缘节点e下的车辆
             vehicle_index_within_edge = self._vehicle_index_within_edges[edge_index][self._time_slots.now()]
+            #当前边缘节点e下的任务数量  即车辆数量（一辆车只有一个任务）
             tasks_number_within_edge = len(vehicle_index_within_edge)
+            #当前边缘节点e
             the_edge = self._edge_list.get_edge_by_index(edge_index)
             
             edge_power = the_edge.get_power()
             edge_occupied_power = self._occupied_power[edge_index][self._time_slots.now()]
-            
+            # 计算归一化因子：所有车辆的SINR/(1+SINR)之和
             divided_sum = 0
-            for i in range(int(tasks_number_within_edge)):
+            for i in range(int(tasks_number_within_edge)):#遍历所有车辆
                 vehicle_index = vehicle_index_within_edge[i]
+                # 为什么是 - 1  不应该是vehicle_SINR[vehicle_index, edge_index]吗，v到e的SINR
                 divided_sum = divided_sum + ( vehicle_SINR[vehicle_index, -1] / (1 + vehicle_SINR[vehicle_index, -1]))
-            
+            # 基于SINR比例分配功率（凸优化策略）
             for i in range(int(tasks_number_within_edge)):
                 vehicle_index = vehicle_index_within_edge[i]
-                if self._occuiped:
+                if self._occuiped:# 考虑已占用的功率
                     if edge_power - edge_occupied_power <= 0:
+                        # 剩余功率为0，分配0功率
                         vehicle_edge_transmission_power[vehicle_index][edge_index] = 0
                     else:
+                        # 按SINR/(1+SINR)比例分配剩余功率
                         vehicle_edge_transmission_power[vehicle_index][edge_index] = vehicle_SINR[vehicle_index, -1] / (1 + vehicle_SINR[vehicle_index, -1]) / divided_sum * (edge_power - edge_occupied_power)
-                else:
+                else:# 按SINR/(1+SINR)比例分配总功率
+                    # 功率比例（power_ratio）：每辆车的SINR / (1 + SINR)除以总和divided_sum，得到该车辆应占的功率比例（范围[0, 1]）。
+                    # 归一化保证公平性：通过总和divided_sum归一化，确保所有车辆的功率之和不超过边缘节点的可用功率（总功率或剩余功率）。
                     vehicle_edge_transmission_power[vehicle_index][edge_index] = vehicle_SINR[vehicle_index, -1] / (1 + vehicle_SINR[vehicle_index, -1]) / divided_sum * edge_power
-
+            # 注释部分为初始均分策略，用于对比
             # for i in range(int(tasks_number_within_edge)):
             #     vehicle_index = vehicle_index_within_edge[i]
             #     if self._occuiped:
@@ -248,6 +310,7 @@ class vehicularNetworkEnv(dm_env.Environment):
             #         vehicle_edge_transmission_power[vehicle_index][edge_index] = 1 / tasks_number_within_edge * edge_power
 
         # print("vehicle_edge_transmission_power: ", vehicle_edge_transmission_power)
+        # 返回优化后的传输功率矩阵
         return vehicle_edge_transmission_power
     
         
@@ -255,56 +318,79 @@ class vehicularNetworkEnv(dm_env.Environment):
         self,
         action: np.ndarray,
     ):
+        """
+                基于凸优化策略计算奖励和相关性能指标
+                核心逻辑：通过凸优化方法分配传输功率和计算资源，评估任务处理的成功率、延迟等指标，最终生成奖励值
+                流程：解析动作→分配传输功率→任务卸载决策→计算资源占用→评估服务质量→生成奖励
+        """
         actions = np.array(action)
         
-        punished_time = 30
+        punished_time = 30# 惩罚时间阈值（超过该时间视为任务失败）
         if self._flatten_space:
+            # 如果需要展平动作空间，将动作重塑为（边缘节点数，每个边缘节点的动作维度）
             actions = np.reshape(np.array(actions), newshape=(self._config.edge_number, self._config.action_size))
-
+        # 初始化数据结构
+        # 车辆与边缘节点（含本地处理）的SINR矩阵：[车辆数, 边缘节点数+1]，+1用于本地处理场景
         vehicle_SINR = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
+        # 车辆与边缘节点的传输时间矩阵
         vehicle_transmission_time = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
+        # 车辆与边缘节点的执行时间矩阵
         vehicle_execution_time = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
+        # 车辆与边缘节点的有线传输时间矩阵（跨边缘节点卸载时使用）   ？？？？
         vehicle_wired_transmission_time = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
-        
+        # 车辆的边缘节点内干扰矩阵（同一边缘节点内其他车辆的干扰）
         vehicle_intar_edge_inference = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
+        # 车辆的边缘节点间干扰矩阵（其他边缘节点车辆的干扰）
         vehicle_inter_edge_inference = np.zeros((self._config.vehicle_number, self._config.edge_number + 1))
-        
+        # 车辆到边缘节点的传输功率分配矩阵
         vehicle_edge_transmission_power = np.zeros((self._config.vehicle_number, self._config.edge_number))
+        # 车辆到边缘节点的任务分配矩阵（标记任务是否分配到某边缘节点）
         vehicle_edge_task_assignment = np.zeros((self._config.vehicle_number, self._config.edge_number))
-        vehicle_edge_computation_resources = np.zeros((self._config.vehicle_number, self._config.edge_number))    
-                
-        cumulative_reward = 0    
-        successful_serviced_number = 0
-        task_required_number = 0
-        
-        task_offloaded_number = 0
-        
-        vehicle_edge_transmission_power = self.get_transmission_power_with_convex_optimization()
-        
-        for edge_index in range(self._config.edge_number):
-            vehicle_index_within_edge = self._vehicle_index_within_edges[edge_index][self._time_slots.now()]
-            vehicle_observed_index_within_edge = self._vehicle_observed_index_within_edges[edge_index][self._time_slots.now()]
-            vehicle_number_within_edge = len(vehicle_observed_index_within_edge)
-            
-            the_edge = self._edge_list.get_edge_by_index(edge_index)
+        # 车辆到边缘节点的计算资源分配矩阵
+        vehicle_edge_computation_resources = np.zeros((self._config.vehicle_number, self._config.edge_number))
 
+        # 累积奖励和性能指标计数器
+        cumulative_reward = 0 # 累积奖励
+        successful_serviced_number = 0 # 成功处理的任务数
+        task_required_number = 0# 总请求任务数
+        task_offloaded_number = 0# 卸载到其他边缘节点的任务数
+
+        # 调用凸优化方法计算传输功率分配
+        vehicle_edge_transmission_power = self.get_transmission_power_with_convex_optimization()
+
+        # 任务分配逻辑：根据动作决定车辆任务分配到哪个边缘节点
+        for edge_index in range(self._config.edge_number):
+            # 当前边缘节点覆盖的车辆索引（实际有任务的车辆）
+            vehicle_index_within_edge = self._vehicle_index_within_edges[edge_index][self._time_slots.now()]
+            # 当前边缘节点可观测到的车辆索引（用于决策的车辆范围）
+            vehicle_observed_index_within_edge = self._vehicle_observed_index_within_edges[edge_index][self._time_slots.now()]
+            # 可观测车辆数量
+            vehicle_number_within_edge = len(vehicle_observed_index_within_edge)
+            # 获取当前边缘节点对象
+            the_edge = self._edge_list.get_edge_by_index(edge_index)
+            # 解析当前边缘节点的任务分配动作：重塑为（每边缘节点车辆数，边缘节点数）
             task_assignment = np.array(actions[edge_index, :])
             task_assignment = np.reshape(task_assignment, newshape=(self._config.vehicle_number_within_edges, self._config.edge_number))
-            
+            # 遍历可观测车辆，分配任务到目标边缘节点
             for i in range(int(vehicle_number_within_edge)):
+                # 选择动作概率最大的边缘节点作为处理节点
                 processing_edge_index = int(task_assignment[i, :].argmax())
                 
-                vehicle_index = vehicle_observed_index_within_edge[i]                    
+                vehicle_index = vehicle_observed_index_within_edge[i]
+                # 检查车辆在当前时间片是否有任务请求
                 if self._vehicle_list.get_vehicle_by_index(vehicle_index).get_requested_task_by_slot_index(self._time_slots.now()) != -1:
-                    
+                    # 标记任务分配关系
                     vehicle_edge_task_assignment[vehicle_index][processing_edge_index] = 1
-                
+                    # 若任务分配到其他边缘节点（跨边缘卸载），计算当前边缘节点e到别的边缘节点e'的有线传输时间
                     if processing_edge_index != edge_index:
-                        task_offloaded_number += 1
+                        task_offloaded_number += 1 # 累计跨边缘卸载任务数
+                        # 获取任务信息
                         task_index = self._vehicle_list.get_vehicle_by_index(vehicle_index).get_requested_task_by_slot_index(self._time_slots.now())
                         data_size = self._task_list.get_task_by_index(task_index).get_data_size()
+                        # 计算有线传输时间（基于距离和传输速率）
                         wired_transmission_time = data_size / self._config.wired_transmission_rate * self._config.wired_transmission_discount * \
                                 the_edge.get_edge_location().get_distance(self._edge_list.get_edge_by_index(processing_edge_index).get_edge_location())
+                        # 记录有线传输时间
                         for e in range(self._config.edge_number + 1):
                             vehicle_wired_transmission_time[vehicle_index, e] = wired_transmission_time
         

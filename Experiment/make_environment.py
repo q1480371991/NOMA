@@ -1,6 +1,6 @@
 import sys
 # 将项目根目录添加到系统路径，确保其他模块可以被正确导入
-sys.path.append(r"/home/neardws/Documents/Game-Theoretic-Deep-Reinforcement-Learning/")
+sys.path.append(r"D:\lxl\2025\code\origin_code\Game-Theoretic-Deep-Reinforcement-Learning-main\\")
 
 from typing import Optional, List, Tuple
 import numpy as np
